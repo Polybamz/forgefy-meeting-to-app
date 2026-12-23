@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { apiFetch, ensureFreshToken, getWsUrl, updateStoredSession } from "@/lib/api";
 import { playAlertSound } from "@/lib/sound";
+import { addTranscriptLine, type TranscriptLine } from "@/lib/transcript";
 import {
   ChevronDown,
   Mic,
@@ -65,12 +66,6 @@ interface Blueprint {
   json_output: Record<string, unknown> | null;
   approved: boolean;
   created_at: string;
-}
-
-interface TranscriptLine {
-  text: string;
-  speaker?: string;
-  timestamp: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -201,7 +196,9 @@ function TranscriptPanel({ lines }: { lines: TranscriptLine[] }) {
       {lines.map((l, i) => (
         <div key={i} className="text-[13px] leading-[1.6]">
           {l.speaker && <span className="font-semibold text-accent mr-2">{l.speaker}:</span>}
-          <span className="text-text-secondary">{l.text}</span>
+          <span className={l.interim ? "text-text-muted italic" : "text-text-secondary"}>
+            {l.text}
+          </span>
         </div>
       ))}
       <div ref={endRef} />
@@ -307,6 +304,123 @@ const TEMPLATE_LABEL: Record<string, string> = {
   next: "Next.js",
 };
 
+// The meeting's unsettled points. They used to sit unseen inside the JSON dump
+// while the build agent — told to implement everything with no placeholders —
+// quietly decided each one. Shown first so the reviewer decides instead.
+type OpenQuestion = { text?: string; context?: string };
+type Conflict = { description?: string; sides?: string[]; side_a?: string; side_b?: string };
+type EntityField = { name?: string; type?: string; required?: boolean; notes?: string };
+type Entity = {
+  name?: string;
+  description?: string;
+  fields?: EntityField[];
+  relationships?: { kind?: string; target?: string }[];
+};
+
+function asArray<T>(value: unknown): T[] {
+  return Array.isArray(value) ? (value.filter((v) => v && typeof v === "object") as T[]) : [];
+}
+
+function unresolvedCount(json: Record<string, unknown> | null): number {
+  if (!json) return 0;
+  return asArray(json.open_questions).length + asArray(json.conflicts).length;
+}
+
+function BlueprintReviewNotes({ json }: { json: Record<string, unknown> }) {
+  const questions = asArray<OpenQuestion>(json.open_questions);
+  const conflicts = asArray<Conflict>(json.conflicts);
+  const entities = asArray<Entity>(json.entities);
+  if (!questions.length && !conflicts.length && !entities.length) return null;
+
+  return (
+    <div className="space-y-4">
+      {(questions.length > 0 || conflicts.length > 0) && (
+        <div className="rounded-2xl border border-[oklch(0.75_0.15_75)]/50 bg-[oklch(0.75_0.15_75)]/10 p-5 space-y-4">
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-[oklch(0.55_0.15_65)]" />
+            <div>
+              <p className="text-[14px] font-medium text-ink">
+                {questions.length + conflicts.length} point
+                {questions.length + conflicts.length !== 1 ? "s" : ""} the meeting left open
+              </p>
+              <p className="text-[12px] text-text-muted mt-0.5">
+                The builder has to pick an answer for each of these. If one matters — money,
+                deleting data, who can see what — settle it by editing the features before you
+                approve.
+              </p>
+            </div>
+          </div>
+          {conflicts.length > 0 && (
+            <div className="space-y-2">
+              <p className="label-eyebrow">Conflicting statements</p>
+              {conflicts.map((c, i) => {
+                const sides = c.sides ?? [c.side_a, c.side_b].filter(Boolean);
+                return (
+                  <div key={i} className="rounded-xl bg-card border border-border px-4 py-3">
+                    <p className="text-[13px] text-ink">{c.description}</p>
+                    {sides.length > 0 && (
+                      <ul className="mt-1.5 space-y-0.5">
+                        {sides.map((s, j) => (
+                          <li key={j} className="text-[12px] text-text-secondary">
+                            • {s}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {questions.length > 0 && (
+            <div className="space-y-2">
+              <p className="label-eyebrow">Open questions</p>
+              <ul className="space-y-1.5">
+                {questions.map((q, i) => (
+                  <li key={i} className="text-[13px] text-ink">
+                    {q.text}
+                    {q.context && (
+                      <span className="ml-2 text-[11px] text-text-muted">({q.context})</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {entities.length > 0 && (
+        <div className="rounded-2xl border border-border bg-card p-5 space-y-3">
+          <p className="label-eyebrow">Data the app will store</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {entities.map((e, i) => (
+              <div key={i} className="rounded-xl border border-border px-4 py-3">
+                <p className="text-[13px] font-medium text-ink">{e.name}</p>
+                {e.description && (
+                  <p className="text-[12px] text-text-muted mt-0.5">{e.description}</p>
+                )}
+                {(e.fields?.length ?? 0) > 0 && (
+                  <p className="mt-1.5 text-[11px] font-mono-ui text-text-secondary">
+                    {e
+                      .fields!.map((f) => `${f.name}${f.required ? "" : "?"}: ${f.type}`)
+                      .join(" · ")}
+                  </p>
+                )}
+                {(e.relationships?.length ?? 0) > 0 && (
+                  <p className="mt-1 text-[11px] text-text-muted">
+                    {e.relationships!.map((r) => `${r.kind} ${r.target}`).join(" · ")}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SingleBlueprintPanel({
   blueprint,
   onUpdated,
@@ -326,6 +440,9 @@ function SingleBlueprintPanel({
   const [editAppName, setEditAppName] = useState("");
   const [editTemplate, setEditTemplate] = useState("next");
   const [editFeatures, setEditFeatures] = useState<{ title: string; description: string }[]>([]);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const unresolved = unresolvedCount(blueprint.json_output);
+  const canApprove = unresolved === 0 || acknowledged;
 
   function startEdit() {
     if (!blueprint.json_output) return;
@@ -414,7 +531,8 @@ function SingleBlueprintPanel({
             {!blueprint.approved && (
               <button
                 onClick={handleApprove}
-                disabled={approving || editing}
+                disabled={approving || editing || !canApprove}
+                title={canApprove ? undefined : "Review the open points below first"}
                 className="flex items-center gap-2 px-4 py-2 rounded-xl bg-accent text-accent-foreground text-[13px] font-medium transition-colors hover:bg-[oklch(0.55_0.135_45)] disabled:opacity-60 btn-press shadow-warm-sm"
               >
                 {approving ? (
@@ -545,12 +663,26 @@ function SingleBlueprintPanel({
               <button
                 type="button"
                 onClick={handleApprove}
-                disabled={approving}
+                disabled={approving || !canApprove}
+                title={canApprove ? undefined : "Review the open points below first"}
                 className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-accent text-accent-foreground text-[13px] font-medium transition-colors hover:bg-[oklch(0.55_0.135_45)] disabled:opacity-60 btn-press"
               >
                 {approving ? "Building…" : "Build this first →"}
               </button>
             </div>
+          )}
+          <BlueprintReviewNotes json={blueprint.json_output} />
+          {unresolved > 0 && !blueprint.approved && (
+            <label className="flex items-start gap-2.5 text-[13px] text-text-secondary cursor-pointer">
+              <input
+                type="checkbox"
+                checked={acknowledged}
+                onChange={(e) => setAcknowledged(e.target.checked)}
+                className="mt-0.5 accent-accent"
+              />
+              I&apos;ve reviewed the {unresolved} open point{unresolved !== 1 ? "s" : ""} above. The
+              builder may choose an answer for any I haven&apos;t settled.
+            </label>
           )}
           <div className="rounded-xl border border-[#2a2522] bg-[#0f0d0b] overflow-hidden shadow-warm-md">
             <div className="flex items-center gap-1.5 px-4 py-2.5 border-b border-[#1e1c1a]">
@@ -654,7 +786,20 @@ function DualBlueprintChooser({
                     showHeader={false}
                   />
                 )}
-                {!isExpanded && !bp.approved && (
+                {!isExpanded && !bp.approved && unresolvedCount(bp.json_output) > 0 && (
+                  // Approving from the collapsed card would skip the open points
+                  // entirely; send the reviewer to them instead.
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(bp.id)}
+                    className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-[oklch(0.75_0.15_75)]/60 text-[13px] font-medium text-ink hover:bg-[oklch(0.75_0.15_75)]/10 transition-colors btn-press"
+                  >
+                    <AlertTriangle className="h-3.5 w-3.5 text-[oklch(0.55_0.15_65)]" />
+                    Review {unresolvedCount(bp.json_output)} open point
+                    {unresolvedCount(bp.json_output) !== 1 ? "s" : ""} →
+                  </button>
+                )}
+                {!isExpanded && !bp.approved && unresolvedCount(bp.json_output) === 0 && (
                   <ApproveButton
                     blueprintId={bp.id}
                     onApproved={onApproved}
@@ -1210,14 +1355,14 @@ function SessionPage() {
           const msg = JSON.parse(evt.data as string) as Record<string, unknown>;
           switch (msg.type) {
             case "transcript":
-              setTranscript((prev) => [
-                ...prev,
-                {
+              setTranscript((prev) =>
+                addTranscriptLine(prev, {
                   text: (msg.text as string) ?? "",
                   speaker: msg.speaker as string | undefined,
                   timestamp: Date.now(),
-                },
-              ]);
+                  interim: msg.is_final === false,
+                }),
+              );
               break;
             case "featureDetected": {
               const subState = msg.sub_state as string;

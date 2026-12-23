@@ -276,12 +276,35 @@ export function buildModelSubtitle(opt: BuildModelOption): string {
   return [opt.provider, opt.sub].filter(Boolean).join(" · ");
 }
 
-export async function updateProjectAgent(projectId: string, agent: string): Promise<boolean> {
+/** Set a project's coding agent. Resolves to null on success, else the server's reason. */
+export async function updateProjectAgent(projectId: string, agent: string): Promise<string | null> {
   const res = await apiFetch(`/api/v1/projects/${projectId}`, {
     method: "PATCH",
     body: JSON.stringify({ agent }),
   });
-  return res.ok;
+  return agentSaveFailure(res);
+}
+
+/** The coding agent new projects start on (account-wide default). */
+export async function fetchDefaultAgent(): Promise<string> {
+  const res = await apiFetch("/api/v1/account/coding-agent");
+  if (!res.ok) return "forgefy";
+  return ((await res.json()) as { agent?: string }).agent ?? "forgefy";
+}
+
+/** Set the default coding agent. Resolves to null on success, else the server's reason. */
+export async function updateDefaultAgent(agent: string): Promise<string | null> {
+  const res = await apiFetch("/api/v1/account/coding-agent", {
+    method: "PATCH",
+    body: JSON.stringify({ agent }),
+  });
+  return agentSaveFailure(res);
+}
+
+async function agentSaveFailure(res: Response): Promise<string | null> {
+  if (res.ok) return null;
+  const body = (await res.json().catch(() => ({}))) as { detail?: unknown };
+  return typeof body.detail === "string" ? body.detail : "Could not save the coding agent.";
 }
 
 export interface BillingStatus {

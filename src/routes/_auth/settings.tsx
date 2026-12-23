@@ -1,7 +1,17 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
-import { apiFetch, buildModelSubtitle, clearTokens, fetchBuildModels, getToken, type BuildModelOption } from "@/lib/api";
+import {
+  apiFetch,
+  buildModelSubtitle,
+  clearTokens,
+  fetchBuildModels,
+  fetchDefaultAgent,
+  getToken,
+  updateDefaultAgent,
+  type BuildModelOption,
+} from "@/lib/api";
+import { CodingAgentPicker } from "@/components/coding-agent-picker";
 import { ThemeToggle } from "@/hooks/use-theme";
 
 export const Route = createFileRoute("/_auth/settings")({
@@ -405,13 +415,45 @@ function BuildModelSection() {
                   )}
                   {opt.label}
                 </span>
-                <span className="text-[11px] text-text-muted">
-                  {buildModelSubtitle(opt)}
-                </span>
+                <span className="text-[11px] text-text-muted">{buildModelSubtitle(opt)}</span>
               </button>
             );
           })}
         </div>
+      )}
+    </Section>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Default coding agent section
+// ---------------------------------------------------------------------------
+function CodingAgentSection() {
+  const [current, setCurrent] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetchDefaultAgent()
+      .then((agent) => {
+        if (alive) setCurrent(agent);
+      })
+      .catch(() => {
+        if (alive) setCurrent("forgefy");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  return (
+    <Section
+      title="Coding Agent"
+      description="Which agent builds your new projects. Each project can switch in its own settings."
+    >
+      {current === null ? (
+        <div className="skeleton h-28 w-full rounded-xl" />
+      ) : (
+        <CodingAgentPicker current={current} save={updateDefaultAgent} />
       )}
     </Section>
   );
@@ -594,6 +636,7 @@ function SettingsPage() {
         <GitHubSection />
         <ZoomSection />
         <BuildModelSection />
+        <CodingAgentSection />
         <AppearanceSection />
         <PrivacySection onDeleted={handleSignOut} />
         <AccountSection onSignOut={handleSignOut} />

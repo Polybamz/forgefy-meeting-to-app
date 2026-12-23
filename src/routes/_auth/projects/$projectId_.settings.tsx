@@ -1,12 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type ComponentType, type SVGProps } from "react";
-import {
-  apiFetch,
-  fetchAgents,
-  updateProjectAgent,
-  type CodingAgentOption,
-  type Project,
-} from "@/lib/api";
+import { apiFetch, updateProjectAgent, type Project } from "@/lib/api";
+import { CodingAgentPicker } from "@/components/coding-agent-picker";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -176,97 +171,12 @@ function RepositorySection({
 }
 
 function CodingAgentSection({ project }: { project: Project }) {
-  const [agents, setAgents] = useState<CodingAgentOption[]>([]);
-  const [selected, setSelected] = useState<string>(project.agent ?? "forgefy");
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    let alive = true;
-    fetchAgents()
-      .then((opts) => {
-        if (alive) setAgents(opts);
-      })
-      .catch(() => {
-        /* fall back to the two known agents so the UI still works offline */
-        if (alive) {
-          setAgents([
-            {
-              key: "forgefy",
-              display_name: "Forgefy Agent",
-              available: true,
-              status: "available",
-              label: "Available",
-            },
-            {
-              key: "claude_code",
-              display_name: "Claude Code",
-              available: false,
-              status: "not_configured",
-              label: "Not configured",
-            },
-          ]);
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  async function handleAgentSelect(key: string) {
-    if (key === selected || saving) return;
-    setSaving(true);
-    setError("");
-    const prev = selected;
-    setSelected(key); // optimistic
-    try {
-      const ok = await updateProjectAgent(project.id, key);
-      if (!ok) throw new Error("Request failed.");
-      toast.success(
-        `Coding agent set to ${key === "claude_code" ? "Claude Code" : "Forgefy Agent"}.`,
-      );
-    } catch {
-      setSelected(prev); // roll back on failure
-      setError("Could not save the coding agent. Please try again.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <Section title="Coding Agent" description="Which agent writes and updates this project's code.">
-      <div className="flex flex-col gap-2">
-        {agents.length === 0 ? (
-          <p className="text-[12px] text-text-muted">Loading agents…</p>
-        ) : (
-          agents.map((opt) => {
-            const active = opt.key === selected;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                onClick={() => void handleAgentSelect(opt.key)}
-                disabled={saving}
-                className={`flex flex-col items-start gap-0.5 px-4 py-3 rounded-lg border text-left transition-all disabled:opacity-60 disabled:cursor-not-allowed ${
-                  active
-                    ? "border-accent bg-accent/5 ring-1 ring-accent"
-                    : "border-border hover:border-text-muted bg-warm-white"
-                }`}
-              >
-                <span className={`text-[13px] font-medium ${active ? "text-accent" : "text-ink"}`}>
-                  {active && <span className="mr-1">✓</span>}
-                  {opt.display_name}
-                </span>
-                <span className="text-[11px] text-text-muted">
-                  {opt.available ? opt.label : `${opt.label} — select to configure`}
-                </span>
-              </button>
-            );
-          })
-        )}
-      </div>
-
-      {error && <p className="text-[12px] text-destructive mt-2">{error}</p>}
+      <CodingAgentPicker
+        current={project.agent ?? "forgefy"}
+        save={(key) => updateProjectAgent(project.id, key)}
+      />
     </Section>
   );
 }
